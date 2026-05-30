@@ -1,0 +1,468 @@
+{% extends "liquidity/base.html" %}
+{% load humanize %}
+
+{% block content %}
+<header class="masthead">
+  <div class="container masthead-inner">
+    <div>
+      <div class="masthead-title">
+        <span class="display masthead-brand">Meridian Trust</span>
+        <span class="vrule"></span>
+        <span class="label">Liquidity Desk</span>
+      </div>
+      <div class="masthead-tagline">U.S. Treasury yield curve · order management</div>
+    </div>
+    <div class="masthead-right">
+      <div class="masthead-meta">
+        <div class="label">As of</div>
+        <div class="mono masthead-date">{{ curve.as_of }}</div>
+        <div class="masthead-source">source: {{ curve.source }}</div>
+      </div>
+      <div class="user-block">
+        <div class="user-name">
+          <span class="label">Signed in as</span>
+          <span class="user-handle mono">{{ request.user.username }}</span>
+          {% if request.user.is_staff %}<span class="staff-badge">STAFF</span>{% endif %}
+        </div>
+        <div class="user-actions">
+          {% if request.user.is_staff %}<a href="/admin/" class="user-link">admin</a>{% endif %}
+          <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}
+            <button type="submit" class="link-button">log out</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="container main">
+  <div class="layout-top">
+    {# ── Yield curve card ───────────────────────────────────────── #}
+    <section class="card chart-card">
+      <div class="chart-header">
+        <div>
+          <div class="label">U.S. Treasury</div>
+          <h1 class="display chart-title">Constant-maturity yield curve</h1>
+        </div>
+        <div class="chart-readout">
+          <div class="label" id="readout-label">—</div>
+          <div class="mono display chart-value" id="readout-value">—</div>
+          {% if compare_curve %}
+            <div class="readout-delta" id="readout-delta">—</div>
+          {% endif %}
+        </div>
+      </div>
+
+      {# Comparison selector — links preserve active filters via ?…&compare=… #}
+      <div class="compare-row">
+        <span class="label">Compare to:</span>
+        {% for c in compare_links %}
+          <a href="{{ c.url }}" class="compare-pill {% if c.active %}active{% endif %}">{{ c.label }}</a>
+        {% endfor %}
+        {% if compare_curve %}
+          <span class="compare-source mono">vs {{ compare_curve.as_of }} ({{ compare_curve.source }})</span>
+        {% endif %}
+      </div>
+
+      <div class="chart-wrap">
+        <canvas id="yield-curve" height="320" aria-label="Treasury yield curve chart"></canvas>
+      </div>
+    </section>
+
+    {# ── Order form card ────────────────────────────────────────── #}
+    <section class="card form-card">
+      <div class="label">New order</div>
+      <h2 class="display form-title">Place purchase</h2>
+
+      <form method="post" class="order-form">
+        {% csrf_token %}
+        <div class="field">
+          <div class="label">Security</div>
+          <div class="tenor-groups" role="radiogroup" aria-label="Treasury security">
+            {% for group_label, group_desc, group_code, members in tenor_groups %}
+              <div class="tenor-group">
+                <div class="tenor-group-head">
+                  <span class="tenor-group-label">{{ group_label }}</span>
+                  <span class="tenor-group-desc">· {{ group_desc }}</span>
+                </div>
+                <div class="tenor-grid">
+                  {% for code, label in members %}
+                    <button type="button"
+                      class="tenor-btn{% if code == selected_tenor %} active{% endif %}"
+                      data-tenor="{{ code }}"
+                      role="radio"
+                      aria-checked="{% if code == selected_tenor %}true{% else %}false{% endif %}"
+                    >{{ code }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+          {{ form.tenor }}
+        </div>
+
+        <hr class="divider">
+
+        <div class="field">
+          <div class="label">Notional amount (USD)</div>
+          <div class="amount-row">
+            <span class="mono amount-currency">$</span>
+            <input
+              type="text" name="amount" id="id_amount"
+              class="mono amount" inputmode="decimal"
+              placeholder="0" autocomplete="off"
+              value="{% if form.amount.value %}{{ form.amount.value }}{% endif %}"
+            >
+          </div>
+          <div class="chip-row">
+            <button type="button" class="chip" data-amount="100000">100K</button>
+            <button type="button" class="chip" data-amount="1000000">1M</button>
+            <button type="button" class="chip" data-amount="10000000">10M</button>
+          </div>
+        </div>
+
+        <hr class="divider">
+
+        <div class="lock-summary">
+          Lock in <span class="mono" id="lock-yield">—</span> on the
+          <span id="lock-tenor">—</span> Treasury <span id="lock-type">—</span>
+          at today's curve.
+        </div>
+
+        <button type="submit" class="submit">Submit order</button>
+      </form>
+    </section>
+  </div>
+
+  {# ── Order history ─────────────────────────────────────────────── #}
+  <section class="card">
+    <div class="history-header">
+      <div>
+        <div class="label">Order history</div>
+        <h2 class="display history-title">
+          {% if is_staff_view %}All orders{% else %}Your orders{% endif %}
+          <span class="mono history-count">
+            ({{ orders|length }}{% if has_active_filter %} of {{ total_unfiltered }}{% endif %})
+          </span>
+        </h2>
+      </div>
+    </div>
+
+    {# ── Summary strip ─── #}
+    <div class="stats-strip">
+      <div class="stat-card">
+        <div class="label">Total notional</div>
+        <div class="mono display stat-value">
+          ${{ stats.total_notional|floatformat:0|intcomma }}
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="label">Weighted-avg yield</div>
+        <div class="mono display stat-value accent">
+          {% if stats.weighted_avg_yield is not None %}{{ stats.weighted_avg_yield|floatformat:2 }}%{% else %}—{% endif %}
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="label">Orders</div>
+        <div class="mono display stat-value">{{ stats.total_count }}</div>
+        {% if stats.total_count > 0 %}
+          <div class="concentration-bar" aria-label="Allocation by notional">
+            {% for seg in stats.segments %}
+              {% if seg.pct > 0 %}
+                <div class="bar-segment bar-{{ seg.code }}"
+                     style="width: {{ seg.pct|floatformat:2 }}%"
+                     title="{{ seg.label }}: ${{ seg.notional|floatformat:0|intcomma }} · {{ seg.pct|floatformat:1 }}%"></div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ── Filter bar ─── #}
+    <form method="get" class="filter-bar" id="filter-form">
+      {# Preserve the comparison overlay across filter submits #}
+      {% if compare_key != 'none' %}
+        <input type="hidden" name="compare" value="{{ compare_key }}">
+      {% endif %}
+
+      <div class="filter-group">
+        <span class="label">Security:</span>
+        <label class="filter-pill {% if not filters.security_type %}active{% endif %}">
+          <input type="radio" name="security_type" value="" {% if not filters.security_type %}checked{% endif %}>
+          <span>All</span>
+        </label>
+        <label class="filter-pill {% if filters.security_type == 'BILL' %}active{% endif %}">
+          <input type="radio" name="security_type" value="BILL" {% if filters.security_type == 'BILL' %}checked{% endif %}>
+          <span>Bills</span>
+        </label>
+        <label class="filter-pill {% if filters.security_type == 'NOTE' %}active{% endif %}">
+          <input type="radio" name="security_type" value="NOTE" {% if filters.security_type == 'NOTE' %}checked{% endif %}>
+          <span>Notes</span>
+        </label>
+        <label class="filter-pill {% if filters.security_type == 'BOND' %}active{% endif %}">
+          <input type="radio" name="security_type" value="BOND" {% if filters.security_type == 'BOND' %}checked{% endif %}>
+          <span>Bonds</span>
+        </label>
+      </div>
+
+      <div class="filter-group">
+        <span class="label">Status:</span>
+        <select name="status" class="filter-select">
+          <option value="">Any</option>
+          {% for value, label in filterable_statuses %}
+            <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="label">From:</span>
+        <input type="date" name="date_from" class="filter-date" value="{{ filters.date_from }}">
+        <span class="label">to</span>
+        <input type="date" name="date_to" class="filter-date" value="{{ filters.date_to }}">
+      </div>
+
+      <button type="submit" class="filter-apply">Apply</button>
+      {% if has_active_filter %}
+        <a href="?{% if compare_key != 'none' %}compare={{ compare_key }}{% endif %}" class="filter-clear">Clear filters</a>
+      {% endif %}
+    </form>
+
+    {% if orders %}
+      <div class="table-wrap">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th>Order ID</th>
+              {% if is_staff_view %}<th>User</th>{% endif %}
+              <th>Submitted</th>
+              <th>Security</th>
+              <th class="right">Yield</th>
+              <th class="right">Amount</th>
+              <th class="right">Annual income (est.)</th>
+              <th class="right">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for o in orders %}
+              <tr>
+                <td class="muted">{{ o.order_id }}</td>
+                {% if is_staff_view %}<td class="strong">{{ o.user.username }}</td>{% endif %}
+                {# `T` format spec renders the timezone abbreviation (EST/EDT) #}
+                <td>{{ o.submitted_at|date:"M j, Y · g:i A T" }}</td>
+                <td>
+                  <span class="strong">{{ o.tenor }}</span>
+                  <span class="security-tag security-tag-{{ o.security_type|lower }}">{{ o.get_security_type_display }}</span>
+                </td>
+                <td class="right">{{ o.yield_locked|floatformat:2 }}%</td>
+                <td class="right">${{ o.amount|floatformat:0|intcomma }}</td>
+                <td class="right muted">${{ o.annual_income_est|floatformat:0|intcomma }}</td>
+                <td class="right"><span class="pill">{{ o.status }}</span></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">
+        {% if has_active_filter %}No orders match the current filters.{% else %}No orders yet — submit one above to get started.{% endif %}
+      </div>
+    {% endif %}
+  </section>
+
+  <div class="footnote">
+    Daily yield curve via home.treasury.gov · cached 1h server-side ·
+    timestamps in {{ TIME_ZONE|default:"America/New_York" }}
+  </div>
+</main>
+
+{{ curve_chart|json_script:"curve-chart-data" }}
+{{ compare_chart|json_script:"compare-chart-data" }}
+{{ tenor_labels|json_script:"tenor-labels" }}
+{{ tenor_type_short|json_script:"tenor-type-short" }}
+{{ selected_tenor|json_script:"initial-tenor" }}
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+  const chartData   = JSON.parse(document.getElementById('curve-chart-data').textContent);
+  const compareData = JSON.parse(document.getElementById('compare-chart-data').textContent);  // null if no comparison
+  const tenorLabels = JSON.parse(document.getElementById('tenor-labels').textContent);
+  const typeShort   = JSON.parse(document.getElementById('tenor-type-short').textContent);
+  let selectedTenor = JSON.parse(document.getElementById('initial-tenor').textContent);
+
+  const accent = '#8b1e1e', ink = '#181613', muted = '#6b6357', border = '#d8d0bf';
+  const compareColor = '#1f4d3a';  // forest green for the historical line
+
+  const yieldsByCode = Object.fromEntries(chartData.map(d => [d.code, d.yield]));
+  const compareByCode = compareData
+    ? Object.fromEntries(compareData.map(d => [d.code, d.yield]))
+    : {};
+
+  const allValues = chartData.map(d => d.yield).concat(compareData ? compareData.map(d => d.yield) : []);
+  const yMin = Math.min(...allValues) - 0.15;
+  const yMax = Math.max(...allValues) + 0.15;
+
+  // Build datasets — comparison line goes first so it renders behind.
+  const datasets = [];
+  if (compareData) {
+    datasets.push({
+      data: chartData.map(d => compareByCode[d.code] ?? null),
+      borderColor: compareColor,
+      borderWidth: 1.4,
+      borderDash: [4, 4],
+      fill: false,
+      tension: 0.35,
+      pointRadius: 2,
+      pointBackgroundColor: compareColor,
+      pointHoverRadius: 5,
+      label: 'history',
+    });
+  }
+  datasets.push({
+    data: chartData.map(d => d.yield),
+    borderColor: ink,
+    borderWidth: 1.8,
+    fill: true,
+    backgroundColor: (c) => {
+      const { ctx: cc, chartArea } = c.chart;
+      if (!chartArea) return null;
+      const g = cc.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+      g.addColorStop(0, 'rgba(139, 30, 30, 0.15)');
+      g.addColorStop(1, 'rgba(139, 30, 30, 0.00)');
+      return g;
+    },
+    tension: 0.35,
+    pointRadius:      (c) => chartData[c.dataIndex].code === selectedTenor ? 6 : 3,
+    pointBackgroundColor: (c) => chartData[c.dataIndex].code === selectedTenor ? accent : ink,
+    pointBorderColor: (c) => chartData[c.dataIndex].code === selectedTenor ? '#f5f1e6' : 'transparent',
+    pointBorderWidth: 2,
+    pointHoverRadius: 6,
+    pointHoverBackgroundColor: accent,
+    label: 'today',
+  });
+
+  const ctx = document.getElementById('yield-curve').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: { labels: chartData.map(d => d.code), datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { intersect: false, mode: 'index' },
+      onClick: (_evt, els) => { if (els.length) selectTenor(chartData[els[0].index].code); },
+      scales: {
+        x: { grid: { display: false }, border: { color: border },
+             ticks: { color: muted, font: { family: 'JetBrains Mono', size: 11 } } },
+        y: { min: yMin, max: yMax,
+             grid: { color: border, drawBorder: false, borderDash: [2, 4] },
+             border: { display: false },
+             ticks: { color: muted, font: { family: 'JetBrains Mono', size: 11 },
+                      callback: (v) => v.toFixed(2) + '%' } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: ink,
+          titleColor: 'rgba(245, 241, 230, 0.6)',
+          titleFont: { family: 'JetBrains Mono', size: 10, weight: '400' },
+          bodyColor: '#f5f1e6',
+          bodyFont: { family: 'JetBrains Mono', size: 13, weight: '500' },
+          padding: { top: 8, bottom: 8, left: 12, right: 12 },
+          displayColors: false,
+          callbacks: {
+            title: (items) => {
+              const code = chartData[items[0].dataIndex].code;
+              return `${(tenorLabels[code] || '').toUpperCase()} · ${(typeShort[code] || '').toUpperCase()}`;
+            },
+            label: (item) => {
+              const code = chartData[item.dataIndex].code;
+              const today = yieldsByCode[code];
+              const past  = compareByCode[code];
+              if (item.dataset.label === 'history') {
+                return `was ${past != null ? past.toFixed(2) + '%' : '—'}`;
+              }
+              let s = `${today.toFixed(2)}%`;
+              if (past != null) {
+                const bps = Math.round((today - past) * 100);
+                s += `  (${bps >= 0 ? '+' : ''}${bps} bps)`;
+              }
+              return s;
+            },
+          },
+        },
+      },
+    },
+  });
+
+  // ── Selected-tenor wiring ────────────────────────────────────
+  const tenorInput = document.querySelector('input[name="tenor"]');
+  const tenorBtns  = document.querySelectorAll('.tenor-btn');
+  const readoutVal = document.getElementById('readout-value');
+  const readoutLbl = document.getElementById('readout-label');
+  const readoutDel = document.getElementById('readout-delta');
+  const lockYield  = document.getElementById('lock-yield');
+  const lockTenor  = document.getElementById('lock-tenor');
+  const lockType   = document.getElementById('lock-type');
+
+  function selectTenor(code) {
+    selectedTenor = code;
+    if (tenorInput) tenorInput.value = code;
+    tenorBtns.forEach(b => {
+      const on = b.dataset.tenor === code;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const y    = yieldsByCode[code];
+    const past = compareByCode[code];
+    const lbl  = tenorLabels[code] || code;
+    const ty   = typeShort[code] || '';
+    if (readoutVal) readoutVal.innerHTML = (y != null) ? `${y.toFixed(2)}<span class="pct">%</span>` : '—';
+    if (readoutLbl) readoutLbl.textContent = `${lbl} ${ty}`.trim();
+    if (readoutDel && past != null) {
+      const bps = Math.round((y - past) * 100);
+      const sign = bps >= 0 ? '+' : '';
+      readoutDel.textContent = `${sign}${bps} bps vs comparison`;
+      readoutDel.className = 'readout-delta ' + (bps >= 0 ? 'pos' : 'neg');
+    } else if (readoutDel) {
+      readoutDel.textContent = '';
+    }
+    if (lockYield) lockYield.textContent = (y != null) ? `${y.toFixed(2)}%` : '—';
+    if (lockTenor) lockTenor.textContent = lbl.toLowerCase();
+    if (lockType)  lockType.textContent  = ty;
+    chart.update('none');
+  }
+
+  tenorBtns.forEach(b => b.addEventListener('click', () => selectTenor(b.dataset.tenor)));
+  selectTenor(selectedTenor);
+
+  // Amount input pretty-formatting (commas as you type, stripped on submit)
+  const amountInput = document.getElementById('id_amount');
+  amountInput.addEventListener('input', () => {
+    const raw = amountInput.value.replace(/[^\d.]/g, '');
+    const [int_, dec] = raw.split('.');
+    const intFmt = int_ ? Number(int_).toLocaleString('en-US') : '';
+    amountInput.value = dec !== undefined ? `${intFmt}.${dec.slice(0, 2)}` : intFmt;
+  });
+  amountInput.form.addEventListener('submit', () => {
+    amountInput.value = amountInput.value.replace(/,/g, '');
+  });
+  document.querySelectorAll('.chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      amountInput.value = Number(chip.dataset.amount).toLocaleString('en-US');
+      amountInput.focus();
+    });
+  });
+
+  setTimeout(() => document.querySelectorAll('.toast').forEach(t => t.remove()), 3200);
+
+  // ── Filter bar: auto-submit on radio/select change (not on date typing) ──
+  const filterForm = document.getElementById('filter-form');
+  if (filterForm) {
+    filterForm.querySelectorAll('input[type=radio], select').forEach(el => {
+      el.addEventListener('change', () => filterForm.submit());
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,12 @@
+# config/local.yml
+#
+# Loaded when APP_ENV=local (or unset). All keys here are optional;
+# anything missing falls back to defaults or env vars.
+
+secret_key: django-insecure-take-home-key-do-not-use-in-production
+debug: true
+
+database:
+  # sqlite:///relative/path  → relative to project root
+  # sqlite:////absolute/path → four slashes for absolute paths
+  url: sqlite:///db.sqlite3
