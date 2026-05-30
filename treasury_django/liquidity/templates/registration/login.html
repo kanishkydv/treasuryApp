@@ -1,0 +1,42 @@
+{% extends "liquidity/base.html" %}
+
+{% block title %}Sign in{% endblock %}
+
+{% block content %}
+<div class="login-shell">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="display login-brand-name">Treasury Liquidity Desk</div>
+      <div class="label">Liquidity Desk</div>
+    </div>
+
+    <h1 class="display login-title">Sign in</h1>
+
+    {% if form.errors %}
+      <div class="login-error">
+        Invalid username or password.
+      </div>
+    {% endif %}
+
+    <form method="post" class="login-form">
+      {% csrf_token %}
+      <label class="login-field">
+        <span class="label">Username</span>
+        <input type="text" name="username" autocomplete="username" autofocus required>
+      </label>
+      <label class="login-field">
+        <span class="label">Password</span>
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <input type="hidden" name="next" value="{{ next }}">
+      <button type="submit" class="submit">Sign in</button>
+    </form>
+
+    <div class="login-hint">
+      Demo users: <span class="mono">admin / admin</span>,
+      <span class="mono">alice / alice</span>,
+      <span class="mono">bob / bob</span>
+    </div>
+  </div>
+</div>
+{% endblock %}

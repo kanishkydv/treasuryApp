@@ -1,0 +1,36 @@
+# ruff.toml - linter + formatter config
+#
+# Run with:
+#   make lint        # check only
+#   make lint-fix    # auto-fix what's safely fixable
+
+target-version = "py310"
+line-length    = 110
+
+extend-exclude = [
+    ".venv",
+    "data",
+    "staticfiles",
+    "liquidity/migrations",   # auto-generated; not worth lint-ing
+    "loadtest",               # uses dynamic locust patterns ruff doesn't love
+]
+
+[lint]
+# Conservative starter set: pyflakes errors + pycodestyle errors/warnings + bugbear.
+# Tighten later by adding "I" (isort), "UP" (pyupgrade), "SIM" (simplify), etc.
+select = ["E", "F", "W", "B"]
+ignore = [
+    "E501",   # line-too-long: handled by the formatter, not the linter
+    "B008",   # function call in argument default (Django patterns trigger this constantly)
+]
+
+[lint.per-file-ignores]
+# Tests are allowed extra latitude.
+"liquidity/tests/*" = ["F401", "F811"]
+# Settings has the usual "long config line" pattern.
+"treasury_app/settings.py" = ["E402"]
+
+[format]
+quote-style              = "single"
+indent-style             = "space"
+docstring-code-format    = false

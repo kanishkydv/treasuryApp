@@ -1,0 +1,10 @@
+# config/prod.yml
+#
+# Production configuration. Fill in before deploying.
+# Loaded when APP_ENV=prod.
+#
+# secret_key: <set via secret manager or env var>
+# debug: false
+#
+# database:
+#   url: postgresql://USER:PASSWORD@HOST:5432/DBNAME
